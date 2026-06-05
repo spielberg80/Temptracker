@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+  <meta name="theme-color" content="#0f3460"/>
+  <meta name="mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-capable" content="yes"/>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
+  <meta name="apple-mobile-web-app-title" content="TempTracker"/>
+  <title>TempTracker — Adrián</title>
+  <link rel="manifest" href="manifest.json"/>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { background: #0f0f13; overscroll-behavior: none; }
+    input[type="datetime-local"]::-webkit-calendar-picker-indicator { filter: invert(0.6); }
+    input[type="number"]::-webkit-inner-spin-button,
+    input[type="number"]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect } = React;
+
+    const STORAGE_KEY = "adrian-temp-tracker";
+
+    const HISTORICAL = [
+      { id: 1748991600000, timestamp: "2026-06-03T20:00:00.000-03:00", temp: 39.0, med: "ibuprofeno", dose: "" },
+      { id: 1749031200000, timestamp: "2026-06-04T08:00:00.000-03:00", temp: 38.0, med: "ibuprofeno", dose: "" },
+    ];
+
+    const formatDate = (iso) =>
+      new Date(iso).toLocaleDateString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+    const formatTime = (iso) =>
+      new Date(iso).toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" });
+
+    const getTempColor = (temp) => {
+      if (temp < 37.5) return "#22c55e";
+      if (temp < 38.5) return "#f59e0b";
+      if (temp < 39.5) return "#f97316";
+      return "#ef4444";
+    };
+
+    const getTempLabel = (temp) => {
+      if (temp < 37.5) return "Normal";
+      if (temp < 38.5) return "Febrícula";
+      if (temp < 39.5) return "Fiebre";
+      return "Fiebre alta";
+    };
+
+    function computeCyclePeaks(records) {
+      if (!records.length) return [];
+      const sorted = [...records].sort((a, b) => new Date(a.timestamp) - new Date(b.timestamp));
+      const cycles = [];
+      let currentCycle = [];
+      for (const r of sorted) {
+        currentCycle.push(r);
+        if (r.med !== "ninguno") {
+          const withoutMed = currentCycle.filter((x) => x.id !== r.id);
+          const peak = withoutMed.length
+            ? withoutMed.reduce((max, x) => (x.temp > max.temp ? x : max), withoutMed[0])
+            : r;
+          cycles.push({ peak, medRecord: r });
+          currentCycle = [];
+        }
+      }
+      if (currentCycle.length) {
+        const peak = currentCycle.reduce((max, x) => (x.temp > max.temp ? x : max), currentCycle[0]);
+        cycles.push({ peak, medRecord: null });
+      }
+      return cycles;
+    }
+
+    function TempChart({ cycles }) {
+      if (cycles.length < 1) return null;
+      const W = 320, H = 120, PAD = { top: 14, right: 16, bottom: 28, left: 36 };
+      const cw = W - PAD.left - PAD.right;
+      const ch = H - PAD.top - PAD.bottom;
+      const peaks = cycles.map((c) => c.peak);
+      const temps = peaks.map((p) => p.temp);
+      const minT = Math.min(...temps, 37.0) - 0.2;
+      const maxT = Math.max(...temps, 39.0) + 0.3;
+      const xScale = (i) => peaks.length === 1 ? PAD.left + cw / 2 : PAD.left + (i / (peaks.length - 1)) * cw;
+      const yScale = (t) => PAD.top + ch - ((t - minT) / (maxT - minT)) * ch;
+      const pathD = peaks.map((p, i) => `${i === 0 ? "M" : "L"} ${xScale(i).toFixed(1)} ${yScale(p.temp).toFixed(1)}`).join(" ");
+      const yTicks = [];
+      for (let t = Math.ceil(minT * 2) / 2; t <= maxT; t += 0.5) yTicks.push(parseFloat(t.toFixed(1)));
+      const dangerY = yScale(39.0);
+
+      return (
+        <div style={{ overflowX: "auto" }}>
+          <svg width={W} height={H} style={{ display: "block", margin: "0 auto" }}>
+            <rect x={PAD.left} y={PAD.top} width={cw} height={ch} fill="#0d0d15" rx="4"/>
+            {dangerY < PAD.top + ch && <rect x={PAD.left} y={PAD.top} width={cw} height={Math.max(0, dangerY - PAD.top)} fill="#ef444408"/>}
+            <line x1={PAD.left} y1={dangerY} x2={PAD.left + cw} y2={dangerY} stroke="#ef444440" strokeWidth="1" strokeDasharray="4 3"/>
+            <text x={PAD.left + cw + 2} y={dangerY + 4} fill="#ef4444" fontSize="8">39°</text>
+            {yTicks.map((t) => (
+              <g key={t}>
+                <line x1={PAD.left - 3} y1={yScale(t)} x2={PAD.left + cw} y2={yScale(t)} stroke="#1e293b" strokeWidth="0.5"/>
+                <text x={PAD.left - 5} y={yScale(t) + 3.5} fill="#475569" fontSize="8" textAnchor="end">{t.toFixed(1)}</text>
+              </g>
+            ))}
+            {peaks.length > 1 && <path d={pathD} fill="none" stroke="#3b82f6" strokeWidth="1.5" strokeLinejoin="round"/>}
+            {peaks.length > 1 && (
+              <path
+                d={`${pathD} L ${xScale(peaks.length - 1).toFixed(1)} ${(PAD.top + ch).toFixed(1)} L ${PAD.left.toFixed(1)} ${(PAD.top + ch).toFixed(1)} Z`}
+                fill="url(#areaGrad)"
+              />
+            )}
+            <defs>
+              <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#3b82f6" stopOpacity="0.18"/>
+                <stop offset="100%" stopColor="#3b82f6" stopOpacity="0.02"/>
+              </linearGradient>
+            </defs>
+            {peaks.map((p, i) => (
+              <g key={p.id}>
+                <circle cx={xScale(i)} cy={yScale(p.temp)} r="4" fill={getTempColor(p.temp)} stroke="#0f0f13" strokeWidth="1.5"/>
+                <text x={xScale(i)} y={yScale(p.temp) - 7} fill={getTempColor(p.temp)} fontSize="9" textAnchor="middle" fontWeight="700">{p.temp.toFixed(1)}°</text>
+                {cycles[i].medRecord && <text x={xScale(i)} y={PAD.top + ch + 18} fill="#818cf8" fontSize="7" textAnchor="middle">💊</text>}
+                <text x={xScale(i)} y={PAD.top + ch + 10} fill="#475569" fontSize="7" textAnchor="middle">{formatTime(p.timestamp)}</text>
+              </g>
+            ))}
+          </svg>
+        </div>
+      );
+    }
+
+    function App() {
+      const [records, setRecords] = useState([]);
+      const [temp, setTemp] = useState("38.0");
+      const [med, setMed] = useState("ninguno");
+      const [dose, setDose] = useState("");
+      const [saving, setSaving] = useState(false);
+      const [deleteConfirm, setDeleteConfirm] = useState(null);
+      const [tab, setTab] = useState("registro");
+      const [timeMode, setTimeMode] = useState("ahora");
+      const [manualDatetime, setManualDatetime] = useState(() => {
+        const now = new Date(); now.setSeconds(0, 0);
+        return now.toISOString().slice(0, 16);
+      });
+
+      useEffect(() => {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (raw) {
+            const parsed = JSON.parse(raw);
+            const ids = new Set(parsed.map((x) => x.id));
+            const merged = [...parsed];
+            for (const h of HISTORICAL) { if (!ids.has(h.id)) merged.push(h); }
+            merged.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            setRecords(merged);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
+          } else {
+            const seeded = [...HISTORICAL].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+            setRecords(seeded);
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(seeded));
+          }
+        } catch(e) { console.error(e); }
+      }, []);
+
+      const persist = (data) => {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch(e) {}
+      };
+
+      const addRecord = () => {
+        setSaving(true);
+        const ts = timeMode === "ahora" ? new Date() : new Date(manualDatetime);
+        const newRecord = { id: ts.getTime(), timestamp: ts.toISOString(), temp: parseFloat(temp), med, dose: med !== "ninguno" ? dose : "" };
+        const updated = [newRecord, ...records].sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+        setRecords(updated);
+        persist(updated);
+        setDose("");
+        setSaving(false);
+      };
+
+      const confirmDelete = (id) => {
+        const updated = records.filter((r) => r.id !== id);
+        setRecords(updated);
+        persist(updated);
+        setDeleteConfirm(null);
+      };
+
+      const tempNum = parseFloat(temp) || 0;
+      const lastRecord = records[0];
+      const maxTemp = records.length ? Math.max(...records.map((r) => r.temp)) : null;
+      const cycles = computeCyclePeaks(records);
+
+      const TAB = (active) => ({
+        flex: 1, background: active ? "#1e3a5f" : "transparent", border: "none",
+        borderBottom: active ? "2px solid #3b82f6" : "2px solid transparent",
+        color: active ? "#93c5fd" : "#475569", padding: "10px 4px", fontSize: "10px",
+        fontWeight: "700", cursor: "pointer", fontFamily: "inherit",
+        letterSpacing: "0.1em", textTransform: "uppercase",
+      });
+
+      return (
+        <div style={{ fontFamily: "'Courier New',monospace", background: "#0f0f13", minHeight: "100vh", color: "#e2e8f0" }}>
+
+          {/* Header */}
+          <div style={{ background: "linear-gradient(135deg,#1a1a2e,#16213e,#0f3460)", padding: "20px 20px 16px", borderBottom: "1px solid #1e293b" }}>
+            <div style={{ display: "flex", alignItems: "center", gap: "10px", marginBottom: "4px" }}>
+              <span style={{ fontSize: "20px" }}>🌡️</span>
+              <span style={{ fontSize: "18px", fontWeight: "700", color: "#f1f5f9" }}>Adrián</span>
+              <span style={{ background: "#1e3a5f", color: "#60a5fa", fontSize: "9px", padding: "2px 8px", borderRadius: "999px", letterSpacing: "0.1em", textTransform: "uppercase", fontWeight: "600" }}>
+                Viral + broncoespasmo
+              </span>
+            </div>
+            <div style={{ fontSize: "10px", color: "#64748b", letterSpacing: "0.08em" }}>TRACKER DE TEMPERATURA</div>
+          </div>
+
+          {/* Stats */}
+          {records.length > 0 && (
+            <div style={{ display: "flex", borderBottom: "1px solid #1e293b" }}>
+              {[
+                { label: "REGISTROS", value: records.length },
+                { label: "ÚLTIMA", value: `${lastRecord.temp.toFixed(1)}°`, color: getTempColor(lastRecord.temp) },
+                { label: "MÁX", value: `${maxTemp.toFixed(1)}°`, color: getTempColor(maxTemp) },
+                { label: "CICLOS", value: cycles.length },
+              ].map((s, i) => (
+                <div key={i} style={{ flex: 1, padding: "10px 6px", borderRight: i < 3 ? "1px solid #1e293b" : "none", textAlign: "center" }}>
+                  <div style={{ fontSize: "8px", color: "#475569", letterSpacing: "0.1em", marginBottom: "3px" }}>{s.label}</div>
+                  <div style={{ fontSize: "15px", fontWeight: "700", color: s.color || "#f1f5f9" }}>{s.value}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {/* Tabs */}
+          <div style={{ display: "flex", borderBottom: "1px solid #1e293b", background: "#0f0f13" }}>
+            <button style={TAB(tab === "registro")} onClick={() => setTab("registro")}>＋ Registrar</button>
+            <button style={TAB(tab === "grafica")} onClick={() => setTab("grafica")}>📈 Gráfica</button>
+            <button style={TAB(tab === "historial")} onClick={() => setTab("historial")}>📋 Historial</button>
+          </div>
+
+          {/* REGISTRO */}
+          {tab === "registro" && (
+            <div style={{ padding: "20px", background: "#13131a" }}>
+
+              {/* Time mode */}
+              <div style={{ marginBottom: "16px" }}>
+                <div style={{ fontSize: "10px", color: "#64748b", letterSpacing: "0.1em", marginBottom: "8px" }}>FECHA Y HORA</div>
+                <div style={{ display: "flex", gap: "8px", marginBottom: "10px" }}>
+                  <button onClick={() => setTimeMode("ahora")} style={{
+                    flex: 1, padding: "10px", borderRadius: "8px", cursor: "pointer", fontFamily: "inherit",
+                    fontSize: "11px", fontWeight: "700", letterSpacing: "0.08em", textTransform: "uppercase",
+                    background: timeMode === "ahora" ? "#1a2a1a" : "#1a1a2e",
+                    border: `2px solid ${timeMode === "ahora" ? "#22c55e" : "#2d3748"}`,
+                    color: timeMode === "ahora" ? "#22c55e" : "#475569",
+                  }}>⚡ AHORA</button>
+                  <button onClick={() => { setTimeMode("manual"); const now = new Date(); now.setSeconds(0,0); setManualDatetime(now.toISOString().slice(0,16)); }} style={{
+                    flex: 1, padding: "10px", borderRadius: "8px", cursor: "pointer", fontFamily: "inherit",
+                    fontSize: "11px", fontWeight: "700", letterSpacing: "0.08em", textTransform: "uppercase",
+                    background: timeMode === "manual" ? "#1a1a3e" : "#1a1a2e",
+                    border: `2px solid ${timeMode === "manual" ? "#818cf8" : "#2d3748"}`,
+                    color: timeMode === "manual" ? "#818cf8" : "#475569",
+                  }}>✏️ MANUAL</button>
+                </div>
+                {timeMode === "ahora" && (
+                  <div style={{ fontSize: "13px", color: "#94a3b8", background: "#0f0f13", border: "1px solid #1e293b", borderRadius: "6px", padding: "8px 12px" }}>
+                    {new Date().toLocaleString("es-AR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </div>
+                )}
+                {timeMode === "manual" && (
+                  <input type="datetime-local" value={manualDatetime} onChange={(e) => setManualDatetime(e.target.value)} style={{
+                    width: "100%", background: "#1a1a2e", border: "2px solid #818cf8",
+                    color: "#818cf8", borderRadius: "8px", padding: "10px 12px",
+                    fontSize: "14px", fontFamily: "inherit", outline: "none",
+                  }}/>
+                )}
+              </div>
+
+              {/* Temp */}
+              <div style={{ marginBottom: "14px" }}>
+                <div style={{ fontSize: "10px", color: "#64748b", letterSpacing: "0.1em", marginBottom: "8px" }}>TEMPERATURA (°C)</div>
+                <div style={{ display: "flex", gap: "10px", alignItems: "flex-start" }}>
+                  <input type="number" min="35" max="42" step="0.1" value={temp} onChange={(e) => setTemp(e.target.value)} style={{
+                    background: "#1a1a2e", border: `2px solid ${getTempColor(tempNum)}`,
+                    color: getTempColor(tempNum), borderRadius: "8px", padding: "10px 12px",
+                    fontSize: "28px", fontWeight: "700", width: "110px", fontFamily: "inherit", outline: "none",
+                  }}/>
+                  <div>
+                    <div style={{ background: getTempColor(tempNum) + "22", border: `1px solid ${getTempColor(tempNum)}44`, color: getTempColor(tempNum), padding: "4px 10px", borderRadius: "6px", fontSize: "12px", fontWeight: "600", marginBottom: "6px" }}>
+                      {getTempLabel(tempNum)}
+                    </div>
+                    <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                      {["37.5","37.8","38.0","38.5","39.0","39.5","40.0"].map(v => (
+                        <button key={v} onClick={() => setTemp(v)} style={{
+                          background: temp === v ? "#1e3a5f" : "#1a1a2e",
+                          border: `1px solid ${temp === v ? "#60a5fa" : "#2d3748"}`,
+                          color: temp === v ? "#60a5fa" : "#64748b",
+                          borderRadius: "4px", padding: "3px 5px", fontSize: "10px", cursor: "pointer", fontFamily: "inherit",
+                        }}>{v}</button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Med */}
+              <div style={{ marginBottom: "14px" }}>
+                <div style={{ fontSize: "10px", color: "#64748b", letterSpacing: "0.1em", marginBottom: "8px" }}>MEDICACIÓN</div>
+                <div style={{ display: "flex", gap: "8px" }}>
+                  {["ninguno","ibuprofeno","dipirona"].map((m) => (
+                    <button key={m} onClick={() => setMed(m)} style={{
+                      flex: 1,
+                      background: med === m ? (m === "ninguno" ? "#1a2a1a" : m === "ibuprofeno" ? "#1a1a3e" : "#2a1a1a") : "#1a1a2e",
+                      border: `2px solid ${med === m ? (m === "ninguno" ? "#22c55e" : m === "ibuprofeno" ? "#818cf8" : "#f97316") : "#2d3748"}`,
+                      color: med === m ? (m === "ninguno" ? "#22c55e" : m === "ibuprofeno" ? "#818cf8" : "#f97316") : "#475569",
+                      borderRadius: "8px", padding: "8px 4px", fontSize: "10px", fontWeight: "700",
+                      cursor: "pointer", fontFamily: "inherit", textTransform: "uppercase", letterSpacing: "0.05em",
+                    }}>
+                      {m === "ninguno" ? "❌ Nada" : m === "ibuprofeno" ? "💊 IBU" : "💉 DIP"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {med !== "ninguno" && (
+                <div style={{ marginBottom: "14px" }}>
+                  <div style={{ fontSize: "10px", color: "#64748b", letterSpacing: "0.1em", marginBottom: "8px" }}>DOSIS / NOTAS</div>
+                  <input type="text" placeholder="ej: 5ml, 200mg..." value={dose} onChange={(e) => setDose(e.target.value)} style={{
+                    width: "100%", background: "#1a1a2e", border: "1px solid #2d3748",
+                    color: "#e2e8f0", borderRadius: "8px", padding: "10px 12px",
+                    fontSize: "14px", fontFamily: "inherit", outline: "none",
+                  }}/>
+                </div>
+              )}
+
+              <button onClick={addRecord} disabled={saving || !temp} style={{
+                width: "100%", background: "linear-gradient(135deg,#1e3a5f,#0f3460)",
+                border: "2px solid #3b82f6", color: "#93c5fd", borderRadius: "8px",
+                padding: "14px", fontSize: "13px", fontWeight: "700", cursor: "pointer",
+                fontFamily: "inherit", letterSpacing: "0.1em", textTransform: "uppercase",
+                opacity: saving ? 0.6 : 1,
+              }}>
+                {saving ? "GUARDANDO..." : "＋ REGISTRAR"}
+              </button>
+            </div>
+          )}
+
+          {/* GRÁFICA */}
+          {tab === "grafica" && (
+            <div style={{ padding: "20px" }}>
+              <div style={{ fontSize: "10px", color: "#475569", letterSpacing: "0.12em", marginBottom: "6px" }}>PICOS POR CICLO FEBRIL</div>
+              <div style={{ fontSize: "9px", color: "#334155", marginBottom: "16px" }}>Máxima antes de cada dosis. Excluye lecturas post-medicación.</div>
+              {cycles.length === 0 ? (
+                <div style={{ textAlign: "center", color: "#334155", padding: "40px", border: "1px dashed #1e293b", borderRadius: "10px", fontSize: "13px" }}>Sin datos suficientes.</div>
+              ) : (
+                <>
+                  <div style={{ background: "#13131a", border: "1px solid #1e293b", borderRadius: "10px", padding: "16px 8px 8px", marginBottom: "16px" }}>
+                    <TempChart cycles={cycles}/>
+                  </div>
+                  <div style={{ fontSize: "10px", color: "#475569", letterSpacing: "0.12em", marginBottom: "10px" }}>DETALLE DE CICLOS</div>
+                  {cycles.map((c, i) => (
+                    <div key={i} style={{ background: "#13131a", border: `1px solid ${getTempColor(c.peak.temp)}33`, borderLeft: `4px solid ${getTempColor(c.peak.temp)}`, borderRadius: "8px", padding: "10px 14px", marginBottom: "8px", display: "flex", alignItems: "center", gap: "12px" }}>
+                      <div style={{ fontSize: "10px", color: "#475569", minWidth: "20px" }}>C{i + 1}</div>
+                      <div style={{ flex: 1 }}>
+                        <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "2px" }}>
+                          <span style={{ fontSize: "20px", fontWeight: "700", color: getTempColor(c.peak.temp) }}>{c.peak.temp.toFixed(1)}°</span>
+                          <span style={{ fontSize: "10px", background: getTempColor(c.peak.temp) + "22", color: getTempColor(c.peak.temp), padding: "2px 7px", borderRadius: "999px", fontWeight: "600" }}>{getTempLabel(c.peak.temp)}</span>
+                        </div>
+                        <div style={{ fontSize: "11px", color: "#64748b" }}>Pico: {formatDate(c.peak.timestamp)} {formatTime(c.peak.timestamp)}</div>
+                        {c.medRecord && <div style={{ fontSize: "11px", color: "#818cf8", marginTop: "2px" }}>💊 {c.medRecord.med}{c.medRecord.dose ? ` ${c.medRecord.dose}` : ""} — {formatTime(c.medRecord.timestamp)}</div>}
+                        {!c.medRecord && <div style={{ fontSize: "11px", color: "#f59e0b", marginTop: "2px" }}>⚠️ Ciclo abierto</div>}
+                      </div>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+
+          {/* HISTORIAL */}
+          {tab === "historial" && (
+            <div style={{ padding: "20px" }}>
+              <div style={{ fontSize: "10px", color: "#475569", letterSpacing: "0.12em", marginBottom: "14px" }}>TODOS LOS REGISTROS ({records.length})</div>
+              {records.length === 0 && <div style={{ textAlign: "center", color: "#334155", padding: "40px", border: "1px dashed #1e293b", borderRadius: "10px", fontSize: "13px" }}>Sin registros.</div>}
+              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                {records.map((r) => (
+                  <div key={r.id} style={{ background: "#13131a", border: `1px solid ${getTempColor(r.temp)}33`, borderLeft: `4px solid ${getTempColor(r.temp)}`, borderRadius: "8px", padding: "12px 14px", display: "flex", alignItems: "center", gap: "12px" }}>
+                    <div style={{ fontSize: "22px", fontWeight: "700", color: getTempColor(r.temp), minWidth: "58px" }}>{r.temp.toFixed(1)}°</div>
+                    <div style={{ flex: 1 }}>
+                      <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "3px" }}>
+                        <span style={{ fontSize: "11px", color: "#94a3b8", fontWeight: "600" }}>{formatDate(r.timestamp)}</span>
+                        <span style={{ fontSize: "13px", color: "#f1f5f9", fontWeight: "700" }}>{formatTime(r.timestamp)}</span>
+                      </div>
+                      <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                        <span style={{ fontSize: "9px", padding: "2px 7px", borderRadius: "999px", fontWeight: "600", background: getTempColor(r.temp) + "22", color: getTempColor(r.temp) }}>{getTempLabel(r.temp)}</span>
+                        {r.med !== "ninguno" ? (
+                          <span style={{ fontSize: "9px", padding: "2px 7px", borderRadius: "999px", background: r.med === "ibuprofeno" ? "#818cf822" : "#f9741622", color: r.med === "ibuprofeno" ? "#818cf8" : "#f97316", fontWeight: "600", textTransform: "uppercase" }}>{r.med}{r.dose ? ` ${r.dose}` : ""}</span>
+                        ) : (
+                          <span style={{ fontSize: "9px", padding: "2px 7px", borderRadius: "999px", background: "#1a2a1a", color: "#22c55e55", fontWeight: "600" }}>sin med</span>
+                        )}
+                      </div>
+                    </div>
+                    {deleteConfirm === r.id ? (
+                      <div style={{ display: "flex", gap: "4px" }}>
+                        <button onClick={() => confirmDelete(r.id)} style={{ background: "#7f1d1d", border: "1px solid #ef4444", color: "#fca5a5", borderRadius: "4px", padding: "4px 8px", fontSize: "10px", cursor: "pointer", fontFamily: "inherit" }}>BORRAR</button>
+                        <button onClick={() => setDeleteConfirm(null)} style={{ background: "#1a1a2e", border: "1px solid #334155", color: "#64748b", borderRadius: "4px", padding: "4px 8px", fontSize: "10px", cursor: "pointer", fontFamily: "inherit" }}>NO</button>
+                      </div>
+                    ) : (
+                      <button onClick={() => setDeleteConfirm(r.id)} style={{ background: "transparent", border: "none", color: "#334155", fontSize: "16px", cursor: "pointer", padding: "4px" }}>✕</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+
+    // Register service worker
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  </script>
+</body>
+</html>
